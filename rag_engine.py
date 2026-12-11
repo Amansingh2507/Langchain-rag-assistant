@@ -124,6 +124,50 @@ def chunk_text(
     return chunks
 
 
+_DEFINITION_QUERY_RE = re.compile(
+    r"^\s*(?:what\s+is|what's|what\s+are|define|definition\s+of|meaning\s+of|explain|tell\s+me\s+about)\b",
+    re.IGNORECASE,
+)
+_STOP_TERMS = {
+    "what", "is", "are", "the", "a", "an", "of", "in", "on", "to", "for",
+    "and", "or", "how", "why", "define", "explain", "tell", "me", "about",
+    "definition", "meaning", "does", "mean",
+}
+
+
+def _intent_adjustment(query: str, text: str) -> float:
+    """Boost definition passages for 'What is X?' queries over headings/questions."""
+    if not _DEFINITION_QUERY_RE.search(query):
+        return 0.0
+
+    terms = [
+        t for t in re.findall(r"[a-zA-Z0-9]+", query.lower())
+        if len(t) >= 2 and t not in _STOP_TERMS
+    ]
+    if not terms:
+        return 0.0
+
+    boost = 0.0
+    for term in terms:
+        def_pattern = re.compile(
+            rf"\b{re.escape(term)}\b(?:\s*\([^)]+\))?\s+"
+            rf"(?:is\s+(?:a|an|the)\b|are\b|refers\s+to\b|means\b|stands\s+for\b|combines\b)",
+            re.IGNORECASE,
+        )
+        if def_pattern.search(text):
+            boost += 0.60
+            break
+
+    stripped = text.strip()
+    # Penalize questions/headings (e.g., "Why RAG?", "How does RAG work?")
+    if stripped.endswith("?") or re.match(r"^\s*(?:why|how)\b", stripped, re.IGNORECASE):
+        boost -= 0.55
+    if len(stripped.split()) < 6:
+        boost -= 0.25
+
+    return boost
+
+
 class SimpleVectorStore:
     """In-memory TF-IDF vector index for fast, zero-API-key retrieval."""
 
@@ -165,25 +209,36 @@ class SimpleVectorStore:
         if scores.size == 0:
             return []
 
-        top_indices = np.argsort(scores)[::-1][:top_k]
-        results: List[RetrievedChunk] = []
-        for idx in top_indices:
-            score = float(scores[idx])
-            if score > 0.0:
-                results.append(RetrievedChunk(chunk=self.chunks[idx], score=score))
-        return results
+        candidates: List[RetrievedChunk] = []
+        for idx, raw_score in enumerate(scores):
+            base_score = float(raw_score)
+            if base_score > 0.0:
+                adjusted = max(
+                    0.01,
+                    base_score + _intent_adjustment(query, self.chunks[idx].text),
+                )
+                candidates.append(RetrievedChunk(chunk=self.chunks[idx], score=adjusted))
+
+        candidates.sort(key=lambda item: item.score, reverse=True)
+        return candidates[:top_k]
 
 
 def _score_best_index(texts: List[str], query: str) -> int:
-    """Return index of the text most similar to query via TF-IDF cosine similarity."""
+    """Return index of the text most similar to query via TF-IDF + intent cues."""
     if len(texts) <= 1:
         return 0
     try:
         vec = TfidfVectorizer(stop_words="english")
         matrix = vec.fit_transform(texts + [query])
         scores = cosine_similarity(matrix[-1:], matrix[:-1]).flatten()
-        if np.max(scores) > 0.0:
-            return int(np.argmax(scores))
+        adjusted = [
+            float(scores[i]) + _intent_adjustment(query, texts[i])
+            if float(scores[i]) > 0.0
+            else -1.0
+            for i in range(len(texts))
+        ]
+        if max(adjusted) > 0.0:
+            return int(np.argmax(adjusted))
     except ValueError:
         pass
     return 0
@@ -211,13 +266,16 @@ def _extract_best_passage(
         for s in re.split(r"(?<=[.!?])\s+", target_block)
         if s.strip()
     ]
-    if len(sentences) <= max_sentences:
-        return " ".join(sentences) if sentences else target_block
+    if not sentences:
+        return target_block
 
     best_idx = _score_best_index(sentences, query)
-    end_idx = min(best_idx + max_sentences, len(sentences))
-    start_idx = max(0, end_idx - max_sentences)
-    return " ".join(sentences[start_idx:end_idx])
+    chosen = [sentences[best_idx]]
+    for next_sent in sentences[best_idx + 1 : best_idx + max_sentences]:
+        if len(chosen) >= 2 and len(" ".join(chosen)) + len(next_sent) > 420:
+            break
+        chosen.append(next_sent)
+    return " ".join(chosen)
 
 
 def build_extractive_answer(query: str, retrieved: List[RetrievedChunk]) -> str:

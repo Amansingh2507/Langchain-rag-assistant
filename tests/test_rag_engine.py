@@ -73,6 +73,27 @@ class TestRagEngine(unittest.TestCase):
         self.assertIn("user_notes.pdf", answer)
         self.assertNotIn("Chunking splits", answer)
 
+    def test_definition_query_prefers_definition_over_why_heading(self) -> None:
+        # Test both separated paragraphs and single-newline PDF extraction
+        for sep in ("\n\n", "\n"):
+            doc = (
+                "Why RAG? Benefits over a Traditional LLM A plain LLM is powerful but has four built-in "
+                "limitations. RAG addresses each one without retraining the model."
+                f"{sep}"
+                "RAG (Retrieval-Augmented Generation) is a technique that lets a Large Language Model "
+                "(LLM) look up relevant information from an external knowledge source before it answers. "
+                "Instead of relying only on what it memorised during training, the model answers using "
+                "fresh, specific facts handed to it at question time."
+            )
+            chunks = chunk_text(doc, source="rag_guide.pdf", chunk_size=600, overlap=80)
+            store = SimpleVectorStore()
+            store.build_index(chunks)
+            results = store.search("What is RAG?", top_k=3)
+            answer = build_extractive_answer("What is RAG?", results)
+            self.assertIn("RAG (Retrieval-Augmented Generation) is a technique", answer)
+            self.assertIn("fresh, specific facts handed to it at question time.", answer)
+            self.assertNotIn("Why RAG?", answer)
+
     def test_extract_text_from_plain_bytes(self) -> None:
         content = extract_text_from_bytes("hello.md", b"# Title\nHello RAG")
         self.assertEqual(content, "# Title\nHello RAG")
