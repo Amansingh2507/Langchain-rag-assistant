@@ -145,6 +145,43 @@ class SimpleVectorStore:
         return results
 
 
+def _extract_top_sentences(
+    query: str,
+    retrieved: List[RetrievedChunk],
+    max_sentences: int = 3,
+) -> List[tuple[str, str]]:
+    """Select the highest-scoring unique sentences across retrieved chunks."""
+    candidates: List[tuple[str, str]] = []
+    seen: set[str] = set()
+    for item in retrieved:
+        for raw_sent in re.split(r"(?<=[.!?])\s+", item.chunk.text.strip()):
+            sent = raw_sent.strip()
+            if len(sent) < 20:
+                continue
+            key = sent.lower()
+            if key not in seen:
+                seen.add(key)
+                candidates.append((sent, item.chunk.source))
+
+    if not candidates:
+        return [(retrieved[0].chunk.text.strip(), retrieved[0].chunk.source)]
+
+    try:
+        vec = TfidfVectorizer(stop_words="english")
+        matrix = vec.fit_transform([c[0] for c in candidates] + [query])
+        scores = cosine_similarity(matrix[-1:], matrix[:-1]).flatten()
+        ranked_indices = np.argsort(scores)[::-1]
+        selected = [
+            candidates[i] for i in ranked_indices[:max_sentences] if scores[i] > 0.0
+        ]
+        if selected:
+            return selected
+    except ValueError:
+        pass
+
+    return candidates[:max_sentences]
+
+
 def build_extractive_answer(query: str, retrieved: List[RetrievedChunk]) -> str:
     """Create a grounded answer directly from retrieved chunks (no LLM API needed)."""
     if not retrieved:
@@ -153,20 +190,17 @@ def build_extractive_answer(query: str, retrieved: List[RetrievedChunk]) -> str:
             "Try rephrasing your question or uploading a document covering that topic."
         )
 
-    lines = [
-        f"Here are the most relevant excerpts found for **\"{query}\"**:\n"
+    top_sentences = _extract_top_sentences(query, retrieved, max_sentences=3)
+    answer_bullets = [
+        f"- {sentence} *(`{source}`)*" for sentence, source in top_sentences
     ]
-    for i, item in enumerate(retrieved, start=1):
-        lines.append(
-            f"**{i}. From `{item.chunk.source}` (similarity: {item.score:.2f}):**\n"
-            f"> {item.chunk.text}\n"
-        )
-
-    lines.append(
-        "_Tip: Add an OpenAI or Gemini API key in the sidebar (or Streamlit Secrets) "
-        "to synthesize a conversational answer from these retrieved sources._"
+    sources_list = ", ".join(
+        dict.fromkeys(f"`{item.chunk.source}`" for item in retrieved)
     )
-    return "\n".join(lines)
+    return (
+        f"Based on your documents ({sources_list}):\n\n"
+        + "\n".join(answer_bullets)
+    )
 
 
 def _format_context(retrieved: List[RetrievedChunk]) -> str:
