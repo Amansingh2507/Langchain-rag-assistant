@@ -88,7 +88,6 @@ def main() -> None:
 
     with st.sidebar:
         st.header("1. Knowledge Base")
-        use_sample_docs = st.checkbox("Include sample docs", value=True)
         uploaded_files = st.file_uploader(
             "Upload documents",
             type=["txt", "md", "pdf"],
@@ -99,10 +98,22 @@ def main() -> None:
             height=110,
             placeholder="Paste any notes or documentation here...",
         )
+        has_user_docs = bool(uploaded_files) or bool(custom_text.strip())
+        if has_user_docs:
+            use_sample_docs = st.checkbox(
+                "Also include built-in sample docs",
+                value=False,
+                help="Unchecked by default so answers come only from your uploaded or pasted documents.",
+            )
+        else:
+            use_sample_docs = st.checkbox(
+                "Use built-in demo sample docs",
+                value=True,
+            )
 
         st.divider()
         st.header("2. Retrieval Settings")
-        chunk_size = st.slider("Chunk size (chars)", 200, 1200, 500, step=50)
+        chunk_size = st.slider("Chunk size (chars)", 200, 1200, 600, step=50)
         overlap = st.slider("Chunk overlap (chars)", 0, 250, 80, step=20)
         top_k = st.slider("Top-K retrieved chunks", 1, 8, 3)
 

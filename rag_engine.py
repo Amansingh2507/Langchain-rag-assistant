@@ -56,42 +56,70 @@ def extract_text_from_bytes(filename: str, raw_bytes: bytes) -> str:
 def chunk_text(
     text: str,
     source: str = "document",
-    chunk_size: int = 500,
+    chunk_size: int = 600,
     overlap: int = 80,
 ) -> List[DocumentChunk]:
-    """Split text into overlapping character chunks aligned to word boundaries."""
-    cleaned = re.sub(r"\s+", " ", text).strip()
-    if not cleaned:
-        return []
-
+    """Split text into overlapping chunks, preserving paragraph boundaries when possible."""
     if chunk_size <= 0:
         raise ValueError("chunk_size must be positive")
     if overlap < 0 or overlap >= chunk_size:
         raise ValueError("overlap must be >= 0 and < chunk_size")
 
+    raw_paragraphs = re.split(r"\r?\n\s*\r?\n", text.strip())
+    paragraphs = [re.sub(r"\s+", " ", p).strip() for p in raw_paragraphs]
+    paragraphs = [p for p in paragraphs if p]
+    if not paragraphs:
+        return []
+
     chunks: List[DocumentChunk] = []
-    start = 0
     chunk_idx = 0
-    text_len = len(cleaned)
+    current = ""
 
-    while start < text_len:
-        end = min(start + chunk_size, text_len)
-        if end < text_len:
-            # Prefer breaking on a space near the end of the window
-            last_space = cleaned.rfind(" ", start, end)
-            if last_space > start + chunk_size // 2:
-                end = last_space
+    def _emit_long_text(block: str) -> None:
+        nonlocal chunk_idx
+        start = 0
+        block_len = len(block)
+        while start < block_len:
+            end = min(start + chunk_size, block_len)
+            if end < block_len:
+                last_space = block.rfind(" ", start, end)
+                if last_space > start + chunk_size // 2:
+                    end = last_space
+            snippet = block[start:end].strip()
+            if snippet:
+                chunks.append(
+                    DocumentChunk(source=source, chunk_id=chunk_idx, text=snippet)
+                )
+                chunk_idx += 1
+            if end >= block_len:
+                break
+            start = max(end - overlap, start + 1)
 
-        snippet = cleaned[start:end].strip()
-        if snippet:
+    for para in paragraphs:
+        if len(para) > chunk_size:
+            if current:
+                chunks.append(
+                    DocumentChunk(source=source, chunk_id=chunk_idx, text=current)
+                )
+                chunk_idx += 1
+                current = ""
+            _emit_long_text(para)
+            continue
+
+        candidate = f"{current}\n\n{para}".strip() if current else para
+        if len(candidate) <= chunk_size:
+            current = candidate
+        else:
             chunks.append(
-                DocumentChunk(source=source, chunk_id=chunk_idx, text=snippet)
+                DocumentChunk(source=source, chunk_id=chunk_idx, text=current)
             )
             chunk_idx += 1
+            current = para
 
-        if end >= text_len:
-            break
-        start = max(end - overlap, start + 1)
+    if current:
+        chunks.append(
+            DocumentChunk(source=source, chunk_id=chunk_idx, text=current)
+        )
 
     return chunks
 
@@ -116,12 +144,13 @@ class SimpleVectorStore:
         self.vectorizer = TfidfVectorizer(
             stop_words="english",
             ngram_range=(1, 2),
+            sublinear_tf=True,
         )
         try:
             self.matrix = self.vectorizer.fit_transform(texts)
         except ValueError:
             # Fallback if documents only contain stop words
-            self.vectorizer = TfidfVectorizer(ngram_range=(1, 2))
+            self.vectorizer = TfidfVectorizer(ngram_range=(1, 2), sublinear_tf=True)
             self.matrix = self.vectorizer.fit_transform(texts)
 
         return len(self.chunks)
@@ -145,62 +174,63 @@ class SimpleVectorStore:
         return results
 
 
-def _extract_top_sentences(
-    query: str,
-    retrieved: List[RetrievedChunk],
-    max_sentences: int = 3,
-) -> List[tuple[str, str]]:
-    """Select the highest-scoring unique sentences across retrieved chunks."""
-    candidates: List[tuple[str, str]] = []
-    seen: set[str] = set()
-    for item in retrieved:
-        for raw_sent in re.split(r"(?<=[.!?])\s+", item.chunk.text.strip()):
-            sent = raw_sent.strip()
-            if len(sent) < 20:
-                continue
-            key = sent.lower()
-            if key not in seen:
-                seen.add(key)
-                candidates.append((sent, item.chunk.source))
-
-    if not candidates:
-        return [(retrieved[0].chunk.text.strip(), retrieved[0].chunk.source)]
-
+def _score_best_index(texts: List[str], query: str) -> int:
+    """Return index of the text most similar to query via TF-IDF cosine similarity."""
+    if len(texts) <= 1:
+        return 0
     try:
         vec = TfidfVectorizer(stop_words="english")
-        matrix = vec.fit_transform([c[0] for c in candidates] + [query])
+        matrix = vec.fit_transform(texts + [query])
         scores = cosine_similarity(matrix[-1:], matrix[:-1]).flatten()
-        ranked_indices = np.argsort(scores)[::-1]
-        selected = [
-            candidates[i] for i in ranked_indices[:max_sentences] if scores[i] > 0.0
-        ]
-        if selected:
-            return selected
+        if np.max(scores) > 0.0:
+            return int(np.argmax(scores))
     except ValueError:
         pass
+    return 0
 
-    return candidates[:max_sentences]
+
+def _extract_best_passage(
+    query: str,
+    chunk_text_value: str,
+    max_sentences: int = 3,
+) -> str:
+    """Return a single contiguous passage from the best-matching paragraph."""
+    paragraphs = [
+        p.strip()
+        for p in re.split(r"\r?\n\s*\r?\n", chunk_text_value.strip())
+        if p.strip()
+    ]
+    target_block = (
+        paragraphs[_score_best_index(paragraphs, query)]
+        if paragraphs
+        else chunk_text_value.strip()
+    )
+
+    sentences = [
+        s.strip()
+        for s in re.split(r"(?<=[.!?])\s+", target_block)
+        if s.strip()
+    ]
+    if len(sentences) <= max_sentences:
+        return " ".join(sentences) if sentences else target_block
+
+    best_idx = _score_best_index(sentences, query)
+    end_idx = min(best_idx + max_sentences, len(sentences))
+    start_idx = max(0, end_idx - max_sentences)
+    return " ".join(sentences[start_idx:end_idx])
 
 
 def build_extractive_answer(query: str, retrieved: List[RetrievedChunk]) -> str:
-    """Create a grounded answer directly from retrieved chunks (no LLM API needed)."""
+    """Create a single grounded answer from the top retrieved passage (no LLM API needed)."""
     if not retrieved:
         return (
-            "I couldn't find matching information in the indexed documents for that question. "
+            "I couldn't find matching information in the uploaded documents for that question. "
             "Try rephrasing your question or uploading a document covering that topic."
         )
 
-    top_sentences = _extract_top_sentences(query, retrieved, max_sentences=3)
-    answer_bullets = [
-        f"- {sentence} *(`{source}`)*" for sentence, source in top_sentences
-    ]
-    sources_list = ", ".join(
-        dict.fromkeys(f"`{item.chunk.source}`" for item in retrieved)
-    )
-    return (
-        f"Based on your documents ({sources_list}):\n\n"
-        + "\n".join(answer_bullets)
-    )
+    best = retrieved[0]
+    passage = _extract_best_passage(query, best.chunk.text, max_sentences=3)
+    return f"{passage}\n\n*Source: `{best.chunk.source}`*"
 
 
 def _format_context(retrieved: List[RetrievedChunk]) -> str:

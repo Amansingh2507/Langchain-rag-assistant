@@ -55,6 +55,24 @@ class TestRagEngine(unittest.TestCase):
         self.assertIn("guide.md", answer)
         self.assertIn("requirements.txt", answer)
 
+    def test_extractive_answer_returns_single_cohesive_paragraph(self) -> None:
+        doc = (
+            "RAG (Retrieval-Augmented Generation) is a technique that lets a Large Language Model\n"
+            "(LLM) look up relevant information from an external knowledge source before it answers.\n"
+            "Instead of relying only on what it memorised during training, the model answers using\n"
+            "fresh, specific facts handed to it at question time.\n\n"
+            "Chunking splits documents into smaller pieces for indexing."
+        )
+        chunks = chunk_text(doc, source="user_notes.pdf", chunk_size=600, overlap=80)
+        store = SimpleVectorStore()
+        store.build_index(chunks)
+        results = store.search("What is RAG?", top_k=3)
+        answer = build_extractive_answer("What is RAG?", results)
+        self.assertIn("RAG (Retrieval-Augmented Generation) is a technique", answer)
+        self.assertIn("fresh, specific facts handed to it at question time.", answer)
+        self.assertIn("user_notes.pdf", answer)
+        self.assertNotIn("Chunking splits", answer)
+
     def test_extract_text_from_plain_bytes(self) -> None:
         content = extract_text_from_bytes("hello.md", b"# Title\nHello RAG")
         self.assertEqual(content, "# Title\nHello RAG")
