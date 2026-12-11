@@ -113,8 +113,9 @@ def main() -> None:
 
         st.divider()
         st.header("2. Retrieval Settings")
-        chunk_size = st.slider("Chunk size (chars)", 200, 1200, 600, step=50)
+        chunk_size = st.slider("Chunk size (chars)", 200, 1500, 800, step=50)
         overlap = st.slider("Chunk overlap (chars)", 0, 250, 80, step=20)
+        overlap = min(overlap, max(0, chunk_size - 50))
         top_k = st.slider("Top-K retrieved chunks", 1, 8, 3)
 
         st.divider()
@@ -124,6 +125,7 @@ def main() -> None:
             [
                 "Local Extractive (No API Key)",
                 "Google Gemini",
+                "Groq",
                 "OpenAI",
             ],
         )
@@ -138,6 +140,14 @@ def main() -> None:
                 help="Reads GEMINI_API_KEY from Streamlit Secrets if configured.",
             )
             model_name = st.text_input("Gemini model", value="gemini-2.5-flash")
+        elif answer_mode == "Groq":
+            api_key = st.text_input(
+                "Groq API Key",
+                value=get_secret("GROQ_API_KEY"),
+                type="password",
+                help="Free tier key from console.groq.com (or GROQ_API_KEY in Secrets).",
+            )
+            model_name = st.text_input("Groq model", value="llama-3.3-70b-versatile")
         elif answer_mode == "OpenAI":
             api_key = st.text_input(
                 "OpenAI API Key",

@@ -82,9 +82,19 @@ def chunk_text(
         while start < block_len:
             end = min(start + chunk_size, block_len)
             if end < block_len:
-                last_space = block.rfind(" ", start, end)
-                if last_space > start + chunk_size // 2:
-                    end = last_space
+                min_break = start + chunk_size // 3
+                # Prefer ending at a complete sentence boundary before falling back to space
+                sent_end = max(
+                    block.rfind(". ", min_break, end),
+                    block.rfind("! ", min_break, end),
+                    block.rfind("? ", min_break, end),
+                )
+                if sent_end != -1:
+                    end = sent_end + 1
+                else:
+                    last_space = block.rfind(" ", start + chunk_size // 2, end)
+                    if last_space != -1:
+                        end = last_space
             snippet = block[start:end].strip()
             if snippet:
                 chunks.append(
@@ -164,6 +174,9 @@ def _intent_adjustment(query: str, text: str) -> float:
         boost -= 0.55
     if len(stripped.split()) < 6:
         boost -= 0.25
+    # Penalize unpunctuated table dumps when user asks a definition/explanation question
+    if len(stripped) > 220 and not re.search(r"[.!?](?:\s|$)", stripped):
+        boost -= 0.30
 
     return boost
 
@@ -325,12 +338,18 @@ def generate_llm_answer(
     )
     user_prompt = f"Context:\n{context}\n\nQuestion: {query}\n\nAnswer:"
 
-    if provider == "OpenAI":
-        chosen_model = model or "gpt-4o-mini"
+    openai_compatible_endpoints = {
+        "OpenAI": ("https://api.openai.com/v1/chat/completions", "gpt-4o-mini"),
+        "Groq": ("https://api.groq.com/openai/v1/chat/completions", "llama-3.3-70b-versatile"),
+    }
+
+    if provider in openai_compatible_endpoints:
+        endpoint, default_model = openai_compatible_endpoints[provider]
+        chosen_model = model or default_model
         resp = requests.post(
-            "https://api.openai.com/v1/chat/completions",
+            endpoint,
             headers={
-                "Authorization": f"Bearer {api_key}",
+                "Authorization": f"Bearer {api_key.strip()}",
                 "Content-Type": "application/json",
             },
             json={
@@ -343,7 +362,12 @@ def generate_llm_answer(
             },
             timeout=30,
         )
-        resp.raise_for_status()
+        if not resp.ok:
+            try:
+                err_msg = resp.json().get("error", {}).get("message", resp.text)
+            except Exception:
+                err_msg = resp.reason or "Unknown error"
+            raise RuntimeError(f"HTTP {resp.status_code}: {err_msg}")
         data = resp.json()
         return data["choices"][0]["message"]["content"].strip()
 

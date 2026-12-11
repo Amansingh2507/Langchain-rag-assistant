@@ -94,6 +94,51 @@ class TestRagEngine(unittest.TestCase):
             self.assertIn("fresh, specific facts handed to it at question time.", answer)
             self.assertNotIn("Why RAG?", answer)
 
+    def test_definition_query_prefers_prose_over_unpunctuated_table(self) -> None:
+        table_chunk = (
+            "Architecture Core idea Fixes Trade-off Advanced RAG Adds pre-retrieval steps "
+            "Poor recall More latency Hybrid RAG Combines keyword and vector search Exact terms "
+            "Needs two indexes Modular RAG Swappable modules Different paths More complexity "
+            "Agentic RAG AI agent decides when to retrieve Multi-step tasks More cost"
+        )
+        prose_chunk = (
+            "RAG (Retrieval-Augmented Generation) is a technique that lets a Large Language Model "
+            "(LLM) look up relevant information from an external knowledge source before it answers."
+        )
+        chunks = chunk_text(f"{table_chunk}\n\n{prose_chunk}", source="rag.pdf", chunk_size=800)
+        store = SimpleVectorStore()
+        store.build_index(chunks)
+        results = store.search("What is RAG?", top_k=3)
+        answer = build_extractive_answer("What is RAG?", results)
+        self.assertIn("RAG (Retrieval-Augmented Generation) is a technique", answer)
+        self.assertNotIn("Architecture Core idea", answer)
+
+    @patch("requests.post")
+    def test_groq_provider_calls_groq_endpoint(self, mock_post: MagicMock) -> None:
+        mock_resp = MagicMock()
+        mock_resp.ok = True
+        mock_resp.json.return_value = {
+            "choices": [{"message": {"content": "Groq synthesized answer."}}]
+        }
+        mock_post.return_value = mock_resp
+
+        chunks = chunk_text("RAG stands for Retrieval-Augmented Generation.", source="rag.md")
+        store = SimpleVectorStore()
+        store.build_index(chunks)
+        retrieved = store.search("RAG", top_k=1)
+
+        answer = generate_llm_answer(
+            query="What is RAG?",
+            retrieved=retrieved,
+            provider="Groq",
+            api_key="gsk_test_key",
+        )
+        self.assertEqual(answer, "Groq synthesized answer.")
+        self.assertEqual(
+            mock_post.call_args[0][0],
+            "https://api.groq.com/openai/v1/chat/completions",
+        )
+
     def test_extract_text_from_plain_bytes(self) -> None:
         content = extract_text_from_bytes("hello.md", b"# Title\nHello RAG")
         self.assertEqual(content, "# Title\nHello RAG")
