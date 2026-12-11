@@ -1,13 +1,19 @@
-# Python-generated files
-__pycache__/
-*.py[oc]
-build/
-dist/
-wheels/
-*.egg-info
-
 # Virtual environments
-.venv
+.venv/
+venv/
+env/
 
-# Local secrets
+# Python cache
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# Environment & Streamlit secrets (never commit API keys!)
 .env
+.streamlit/secrets.toml
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

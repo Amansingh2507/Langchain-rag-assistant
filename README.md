@@ -1,26 +1,78 @@
-# LangChain RAG Document Assistant
+# Simple RAG Assistant (Streamlit + GitHub Deployment Ready)
 
-This project demonstrates the development of a **Retrieval-Augmented Generation (RAG) based document question-answering system** using Python, LangChain, ChromaDB, and Groq. The objective is to build an AI assistant that can understand and retrieve relevant information from user-provided documents and generate accurate, context-aware responses.
+A lightweight, easy-to-understand **Retrieval-Augmented Generation (RAG)** web application built with **Python** and **Streamlit**.
 
-The project begins with **document ingestion**, where source documents are loaded and processed. Large documents are divided into smaller, meaningful chunks using LangChain's **RecursiveCharacterTextSplitter**. Chunking makes the information easier to process and allows the retrieval system to identify specific sections that are relevant to a user's query.
+It works **out of the box with zero API keys** (using TF-IDF cosine-similarity retrieval + grounded extractive answers) and optionally supports **Google Gemini** or **OpenAI** for full generative responses.
 
-The document chunks are then converted into numerical representations called **embeddings**. These embeddings capture the semantic meaning of the text and are stored in **ChromaDB**, a vector database. When a user submits a question, the query is also converted into an embedding. ChromaDB performs a similarity search between the query vector and stored document vectors to retrieve the most relevant chunks.
+---
 
-The retrieved information is then passed to a **Groq-powered Large Language Model (LLM)** through LangChain. The model uses the retrieved context along with the user's question to generate a natural-language response. This approach allows the system to answer questions using information contained within the provided documents rather than relying solely on the model's pre-trained knowledge.
+## Project Structure
 
-The project also demonstrates the use of **Python-dotenv and environment variables** for securely managing API credentials and configuration.
+```text
+rag-streamlit-app/
+├── app.py                              # Streamlit chat UI & sidebar controls
+├── rag_engine.py                       # Text extraction, chunking, TF-IDF index & LLM calls
+├── requirements.txt                    # Python dependencies for local & Streamlit Cloud
+├── .gitignore                          # Excludes venv, cache, and secrets.toml
+├── .streamlit/
+│   └── secrets.toml.example            # Example secrets template for API keys
+├── sample_docs/
+│   ├── rag_overview.md                 # Built-in sample doc on RAG concepts
+│   └── deployment_guide.md             # Built-in sample doc on GitHub + Streamlit deployment
+├── tests/
+│   └── test_rag_engine.py              # Unit tests for chunking & retrieval
+└── presentation/
+    └── RAG_Project_GitHub_Streamlit_Guide.pptx
+```
 
-### Key Concepts Demonstrated
+---
 
-* Retrieval-Augmented Generation (RAG)
-* Document loading and preprocessing
-* Recursive text splitting and chunking
-* Text embeddings
-* Vector databases and ChromaDB
-* Cosine similarity and semantic search
-* LangChain components
-* Groq LLM integration
-* Environment variable and API key management
-* Context-aware question answering
+## 1. Run Locally
 
-This project provides a practical foundation for building more advanced **AI-powered document assistants, knowledge bases, and enterprise RAG applications**.
+```bash
+cd rag-streamlit-app
+python -m venv .venv
+
+# Windows PowerShell:
+.\.venv\Scripts\Activate.ps1
+# macOS / Linux:
+# source .venv/bin/activate
+
+pip install -r requirements.txt
+streamlit run app.py
+```
+
+---
+
+## 2. Push to GitHub
+
+Initialize this folder as its own Git repository and push to GitHub:
+
+```bash
+cd rag-streamlit-app
+git init
+git add .
+git commit -m "Initial simple RAG Streamlit app"
+git branch -M main
+git remote add origin https://github.com/<YOUR_USERNAME>/<YOUR_REPO_NAME>.git
+git push -u origin main
+```
+
+> Make sure `.streamlit/secrets.toml` and `.env` are **not** committed (`.gitignore` already ignores them).
+
+---
+
+## 3. Deploy on Streamlit Community Cloud
+
+1. Open [share.streamlit.io](https://share.streamlit.io) and sign in with **GitHub**.
+2. Click **Create app** (or **New app**).
+3. Select:
+   - **Repository**: `<YOUR_USERNAME>/<YOUR_REPO_NAME>`
+   - **Branch**: `main`
+   - **Main file path**: `app.py`
+4. *(Optional)* Click **Advanced settings** → **Secrets** and add any API keys in TOML format:
+   ```toml
+   GEMINI_API_KEY = "your-key"
+   OPENAI_API_KEY = "your-key"
+   ```
+5. Click **Deploy!**. Within 1–2 minutes your live public URL is ready, and every future `git push` to `main` automatically redeploys the app.
