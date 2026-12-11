@@ -227,25 +227,41 @@ def generate_llm_answer(
 
     if provider == "Google Gemini":
         chosen_model = model or "gemini-2.5-flash"
-        url = (
-            f"https://generativelanguage.googleapis.com/v1beta/models/"
-            f"{chosen_model}:generateContent?key={api_key}"
-        )
+        cleaned_key = api_key.strip()
+        if cleaned_key.startswith("AQ."):
+            url = (
+                f"https://aiplatform.googleapis.com/v1/publishers/google/models/"
+                f"{chosen_model}:generateContent"
+            )
+        else:
+            url = (
+                f"https://generativelanguage.googleapis.com/v1beta/models/"
+                f"{chosen_model}:generateContent"
+            )
         resp = requests.post(
             url,
-            headers={"Content-Type": "application/json"},
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": cleaned_key,
+            },
             json={
                 "contents": [
                     {
+                        "role": "user",
                         "parts": [
                             {"text": f"{system_prompt}\n\n{user_prompt}"}
-                        ]
+                        ],
                     }
                 ]
             },
             timeout=30,
         )
-        resp.raise_for_status()
+        if not resp.ok:
+            try:
+                err_msg = resp.json().get("error", {}).get("message", resp.text)
+            except Exception:
+                err_msg = resp.reason or "Unknown error"
+            raise RuntimeError(f"HTTP {resp.status_code}: {err_msg}")
         data = resp.json()
         candidates = data.get("candidates", [])
         if not candidates:

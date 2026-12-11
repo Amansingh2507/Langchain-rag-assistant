@@ -4,6 +4,8 @@ import sys
 import unittest
 from pathlib import Path
 
+from unittest.mock import MagicMock, patch
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from rag_engine import (
@@ -11,6 +13,7 @@ from rag_engine import (
     build_extractive_answer,
     chunk_text,
     extract_text_from_bytes,
+    generate_llm_answer,
 )
 
 
@@ -55,6 +58,68 @@ class TestRagEngine(unittest.TestCase):
     def test_extract_text_from_plain_bytes(self) -> None:
         content = extract_text_from_bytes("hello.md", b"# Title\nHello RAG")
         self.assertEqual(content, "# Title\nHello RAG")
+
+    @patch("requests.post")
+    def test_gemini_express_key_routes_to_aiplatform_with_header(self, mock_post: MagicMock) -> None:
+        mock_resp = MagicMock()
+        mock_resp.ok = True
+        mock_resp.json.return_value = {
+            "candidates": [{"content": {"parts": [{"text": "RAG grounds answers."}]}}]
+        }
+        mock_post.return_value = mock_resp
+
+        chunks = chunk_text("RAG stands for Retrieval-Augmented Generation.", source="rag.md")
+        store = SimpleVectorStore()
+        store.build_index(chunks)
+        retrieved = store.search("RAG", top_k=1)
+
+        answer = generate_llm_answer(
+            query="What is RAG?",
+            retrieved=retrieved,
+            provider="Google Gemini",
+            api_key="AQ.test-express-key",
+            model="gemini-2.5-flash",
+        )
+        self.assertEqual(answer, "RAG grounds answers.")
+        called_url = mock_post.call_args[0][0]
+        called_headers = mock_post.call_args[1]["headers"]
+        self.assertEqual(
+            called_url,
+            "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent",
+        )
+        self.assertEqual(called_headers["x-goog-api-key"], "AQ.test-express-key")
+        self.assertNotIn("?key=", called_url)
+
+    @patch("requests.post")
+    def test_gemini_standard_key_routes_to_generativelanguage_with_header(self, mock_post: MagicMock) -> None:
+        mock_resp = MagicMock()
+        mock_resp.ok = True
+        mock_resp.json.return_value = {
+            "candidates": [{"content": {"parts": [{"text": "Standard key response."}]}}]
+        }
+        mock_post.return_value = mock_resp
+
+        chunks = chunk_text("RAG stands for Retrieval-Augmented Generation.", source="rag.md")
+        store = SimpleVectorStore()
+        store.build_index(chunks)
+        retrieved = store.search("RAG", top_k=1)
+
+        answer = generate_llm_answer(
+            query="What is RAG?",
+            retrieved=retrieved,
+            provider="Google Gemini",
+            api_key="AIzaTestStandardKey",
+            model="gemini-2.5-flash",
+        )
+        self.assertEqual(answer, "Standard key response.")
+        called_url = mock_post.call_args[0][0]
+        called_headers = mock_post.call_args[1]["headers"]
+        self.assertEqual(
+            called_url,
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+        )
+        self.assertEqual(called_headers["x-goog-api-key"], "AIzaTestStandardKey")
+        self.assertNotIn("?key=", called_url)
 
 
 if __name__ == "__main__":
